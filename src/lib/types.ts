@@ -1,5 +1,5 @@
 export type CouponStatus = 'active' | 'pending' | 'fulfilled' | 'expired'
-export type ColorTheme = 'terracotta' | 'sage' | 'rose'
+export type ColorTheme = string
 
 export interface Profile {
   id: string

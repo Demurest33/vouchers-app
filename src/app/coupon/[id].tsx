@@ -27,6 +27,7 @@ export default function CouponDetailScreen() {
   const [coupon, setCoupon] = useState<Coupon | null>(null)
   const [loading, setLoading] = useState(true)
   const [actionLoading, setActionLoading] = useState(false)
+  const [justActed, setJustActed] = useState(false)
 
   useEffect(() => {
     fetchCoupon()
@@ -50,6 +51,7 @@ export default function CouponDetailScreen() {
       .update({ status: 'pending', used_at: new Date().toISOString() })
       .eq('id', coupon.id)
     await fetchCoupon()
+    setJustActed(true)
     setActionLoading(false)
   }
 
@@ -61,6 +63,7 @@ export default function CouponDetailScreen() {
       .update({ status: 'fulfilled', fulfilled_at: new Date().toISOString() })
       .eq('id', coupon.id)
     await fetchCoupon()
+    setJustActed(true)
     setActionLoading(false)
   }
 
@@ -95,7 +98,7 @@ export default function CouponDetailScreen() {
             { paddingBottom: insets.bottom + Spacing.four },
           ]}
           showsVerticalScrollIndicator={false}>
-          <CouponTicket coupon={coupon} />
+          <CouponTicket coupon={coupon} animateStamp={justActed} />
 
           {/* action area */}
           {(showUseBtn || showFulfillBtn || coupon.status === 'fulfilled') && (

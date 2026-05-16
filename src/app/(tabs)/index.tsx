@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import {
   ActivityIndicator,
-  FlatList,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -15,9 +15,8 @@ import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/lib/auth'
 import { Colors, Spacing } from '@/constants/theme'
 import { CouponTicket } from '@/components/coupon/CouponTicket'
+import { CreateCouponModal } from '@/components/modals/CreateCouponModal'
 import type { Coupon } from '@/lib/types'
-
-type Tab = 'received' | 'sent'
 
 export default function HomeScreen() {
   const scheme = useColorScheme() ?? 'light'
@@ -26,30 +25,38 @@ export default function HomeScreen() {
   const router = useRouter()
   const { profile } = useAuth()
 
-  const [activeTab, setActiveTab] = useState<Tab>('received')
-  const [received, setReceived] = useState<Coupon[]>([])
-  const [sent, setSent] = useState<Coupon[]>([])
+  const [toFulfill, setToFulfill] = useState<Coupon[]>([])
+  const [available, setAvailable] = useState<Coupon[]>([])
   const [loading, setLoading] = useState(true)
+  const [showCreate, setShowCreate] = useState(false)
 
   const fetchCoupons = useCallback(async () => {
     if (!profile?.id) return
     setLoading(true)
 
-    const [receivedRes, sentRes] = await Promise.all([
-      supabase
-        .from('coupons')
-        .select('*, sender:profiles!sender_id(*), recipient:profiles!recipient_id(*)')
-        .eq('recipient_id', profile.id)
-        .order('created_at', { ascending: false }),
+    const now = new Date().toISOString()
+
+    const [fulfillRes, availRes] = await Promise.all([
+      // Cupones que envié, el receptor usó, tengo que cumplir
       supabase
         .from('coupons')
         .select('*, sender:profiles!sender_id(*), recipient:profiles!recipient_id(*)')
         .eq('sender_id', profile.id)
-        .order('created_at', { ascending: false }),
+        .eq('status', 'pending')
+        .order('used_at', { ascending: true }),
+
+      // Cupones que recibí, activos, no vencidos
+      supabase
+        .from('coupons')
+        .select('*, sender:profiles!sender_id(*), recipient:profiles!recipient_id(*)')
+        .eq('recipient_id', profile.id)
+        .eq('status', 'active')
+        .gt('expires_at', now)
+        .order('expires_at', { ascending: true }),
     ])
 
-    setReceived((receivedRes.data as Coupon[]) ?? [])
-    setSent((sentRes.data as Coupon[]) ?? [])
+    setToFulfill((fulfillRes.data as Coupon[]) ?? [])
+    setAvailable((availRes.data as Coupon[]) ?? [])
     setLoading(false)
   }, [profile?.id])
 
@@ -57,81 +64,106 @@ export default function HomeScreen() {
     fetchCoupons()
   }, [fetchCoupons])
 
-  const coupons = activeTab === 'received' ? received : sent
-  const emptyText =
-    activeTab === 'received'
-      ? 'Aún no has recibido cupones'
-      : 'Aún no has enviado cupones'
+  const isEmpty = toFulfill.length === 0 && available.length === 0
 
   return (
     <View style={[styles.container, { backgroundColor: theme.background }]}>
-      {/* header */}
       <View style={[styles.header, { paddingTop: insets.top + Spacing.three }]}>
         <View>
-          <Text style={[styles.greeting, { color: theme.textSecondary }]}>
-            Hola, @{profile?.username ?? '...'}
+          <Text style={[styles.title, { color: theme.text }]}>
+            Hola, @{profile?.username ?? '…'}
           </Text>
-          <Text style={[styles.headerTitle, { color: theme.text }]}>Mis Cupones</Text>
         </View>
         <TouchableOpacity
-          style={[styles.createBtn, { backgroundColor: theme.primary }]}
-          onPress={() => router.push('/create')}
+          style={[styles.newBtn, { backgroundColor: theme.primary }]}
+          onPress={() => setShowCreate(true)}
           activeOpacity={0.85}>
-          <Text style={styles.createBtnText}>+ Nuevo</Text>
+          <Text style={styles.newBtnText}>+ Nuevo</Text>
         </TouchableOpacity>
       </View>
 
-      {/* tabs */}
-      <View style={[styles.tabRow, { borderBottomColor: theme.border }]}>
-        {(['received', 'sent'] as Tab[]).map((tab) => (
-          <TouchableOpacity
-            key={tab}
-            style={[styles.tabBtn, activeTab === tab && styles.tabBtnActive]}
-            onPress={() => setActiveTab(tab)}
-            activeOpacity={0.7}>
-            <Text
-              style={[
-                styles.tabLabel,
-                { color: activeTab === tab ? theme.primary : theme.textSecondary },
-              ]}>
-              {tab === 'received' ? `Recibidos (${received.length})` : `Enviados (${sent.length})`}
-            </Text>
-            {activeTab === tab && (
-              <View style={[styles.tabIndicator, { backgroundColor: theme.primary }]} />
-            )}
-          </TouchableOpacity>
-        ))}
-      </View>
-
-      {/* list */}
       {loading ? (
         <View style={styles.centered}>
           <ActivityIndicator color={theme.primary} size="large" />
         </View>
-      ) : coupons.length === 0 ? (
-        <View style={styles.centered}>
-          <Text style={[styles.emptyText, { color: theme.textSecondary }]}>{emptyText}</Text>
-        </View>
       ) : (
-        <FlatList
-          data={coupons}
-          keyExtractor={(item) => item.id}
-          contentContainerStyle={[
-            styles.listContent,
-            { paddingBottom: insets.bottom + 100 },
-          ]}
+        <ScrollView
+          contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 100 }]}
           showsVerticalScrollIndicator={false}
-          renderItem={({ item }) => (
-            <CouponTicket
-              coupon={item}
-              onPress={() => router.push(`/coupon/${item.id}`)}
+          refreshControl={
+            <RefreshControl
+              refreshing={loading}
+              onRefresh={fetchCoupons}
+              tintColor={theme.primary}
             />
+          }>
+
+          {isEmpty && (
+            <View style={styles.emptyState}>
+              <Text style={[styles.emptyTitle, { color: theme.text }]}>Todo al día</Text>
+              <Text style={[styles.emptySubtitle, { color: theme.textSecondary }]}>
+                No tienes cupones pendientes ni disponibles.{'\n'}
+                Regala uno para empezar.
+              </Text>
+            </View>
           )}
-          ItemSeparatorComponent={() => <View style={{ height: Spacing.three }} />}
-          onRefresh={fetchCoupons}
-          refreshing={loading}
-        />
+
+          {toFulfill.length > 0 && (
+            <View style={styles.section}>
+              <View style={styles.sectionHeader}>
+                <Text style={[styles.sectionTitle, { color: theme.text }]}>Por cumplir</Text>
+                <View style={[styles.badge, { backgroundColor: theme.primary }]}>
+                  <Text style={styles.badgeText}>{toFulfill.length}</Text>
+                </View>
+              </View>
+              <Text style={[styles.sectionSub, { color: theme.textSecondary }]}>
+                {toFulfill.length === 1
+                  ? 'Alguien está esperando que cumplas este cupón'
+                  : 'Alguien está esperando que cumplas estos cupones'}
+              </Text>
+              <View style={styles.cardList}>
+                {toFulfill.map(coupon => (
+                  <CouponTicket
+                    key={coupon.id}
+                    coupon={coupon}
+                    onPress={() => router.push(`/coupon/${coupon.id}`)}
+                  />
+                ))}
+              </View>
+            </View>
+          )}
+
+          {available.length > 0 && (
+            <View style={styles.section}>
+              <View style={styles.sectionHeader}>
+                <Text style={[styles.sectionTitle, { color: theme.text }]}>Disponibles</Text>
+                <View style={[styles.badge, { backgroundColor: theme.secondaryLight }]}>
+                  <Text style={[styles.badgeText, { color: theme.stamp }]}>{available.length}</Text>
+                </View>
+              </View>
+              <Text style={[styles.sectionSub, { color: theme.textSecondary }]}>
+                Cupones que puedes usar cuando quieras
+              </Text>
+              <View style={styles.cardList}>
+                {available.map(coupon => (
+                  <CouponTicket
+                    key={coupon.id}
+                    coupon={coupon}
+                    onPress={() => router.push(`/coupon/${coupon.id}`)}
+                  />
+                ))}
+              </View>
+            </View>
+          )}
+
+        </ScrollView>
       )}
+
+      <CreateCouponModal
+        visible={showCreate}
+        onClose={() => setShowCreate(false)}
+        onCreated={() => { setShowCreate(false); fetchCoupons() }}
+      />
     </View>
   )
 }
@@ -145,37 +177,26 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'flex-end',
   },
-  greeting: { fontSize: 14, fontWeight: '500', marginBottom: 2 },
-  headerTitle: { fontSize: 28, fontWeight: '700', letterSpacing: -0.5 },
-  createBtn: {
-    paddingHorizontal: Spacing.three,
-    paddingVertical: 10,
-    borderRadius: 20,
+  title: { fontSize: 26, fontWeight: '700', letterSpacing: -0.5 },
+  newBtn: { paddingHorizontal: Spacing.three, paddingVertical: 10, borderRadius: 20 },
+  newBtnText: { color: '#FFF8F0', fontSize: 15, fontWeight: '600' },
+  centered: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  scroll: { paddingHorizontal: Spacing.four, paddingTop: Spacing.two, gap: Spacing.five },
+  emptyState: { paddingTop: 60, alignItems: 'center', gap: Spacing.two },
+  emptyTitle: { fontSize: 20, fontWeight: '600' },
+  emptySubtitle: { fontSize: 15, textAlign: 'center', lineHeight: 22 },
+  section: { gap: Spacing.two },
+  sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
+  sectionTitle: { fontSize: 20, fontWeight: '700' },
+  badge: {
+    minWidth: 24,
+    height: 24,
+    borderRadius: 12,
+    paddingHorizontal: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  createBtnText: { color: '#FFF8F0', fontSize: 15, fontWeight: '600' },
-  tabRow: {
-    flexDirection: 'row',
-    paddingHorizontal: Spacing.four,
-    borderBottomWidth: 1,
-    marginBottom: Spacing.three,
-  },
-  tabBtn: {
-    paddingVertical: Spacing.two,
-    marginRight: Spacing.four,
-    position: 'relative',
-    paddingBottom: Spacing.two + 2,
-  },
-  tabBtnActive: {},
-  tabLabel: { fontSize: 15, fontWeight: '600' },
-  tabIndicator: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: 2,
-    borderRadius: 1,
-  },
-  centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.three },
-  emptyText: { fontSize: 16, textAlign: 'center', lineHeight: 24 },
-  listContent: { paddingHorizontal: Spacing.four, paddingTop: Spacing.one },
+  badgeText: { fontSize: 12, fontWeight: '700', color: '#FFF8F0' },
+  sectionSub: { fontSize: 13, lineHeight: 18, marginTop: -4 },
+  cardList: { gap: Spacing.three },
 })
