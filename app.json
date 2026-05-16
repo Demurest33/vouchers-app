@@ -39,6 +39,13 @@
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
-    }
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "c859998a-dd99-45dc-9f7d-daad43b3c250"
+      }
+    },
+    "owner": "demurest"
   }
 }
